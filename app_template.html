@@ -136,6 +136,22 @@ table.sets td{padding:3px 3px}
 .card.compact .t .why{font-weight:500;font-size:12px;display:block}
 .card.compact .undo{border:none;background:none;color:var(--accent);font-weight:700;font-size:13px;cursor:pointer;flex:0 0 auto}
 .movedtag{display:inline-block;font-size:11.5px;color:var(--ink-2);background:var(--accent-soft);border-radius:6px;padding:2px 7px;margin-top:4px}
+/* per-session reorder */
+.wotoolbar{display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 2px 0}
+.wotitle{font-size:16px; font-weight:800; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.reorderbtn{border:1px solid var(--border); background:var(--surface-1); color:var(--accent); font-weight:700; font-size:13px; border-radius:9px; padding:6px 12px; cursor:pointer; flex:0 0 auto}
+.reorderbtn.active{background:var(--accent); border-color:var(--accent); color:#fff}
+.reorderwrap{margin-top:8px}
+.reorderhint{font-size:12px; color:var(--ink-3); margin:2px 2px 0}
+.rerow{display:flex; align-items:center; gap:10px; background:var(--surface-1); border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin:8px 0; touch-action:pan-y}
+.rerow.dragging{opacity:.9; box-shadow:0 6px 16px rgba(0,0,0,0.18); border-color:var(--accent)}
+.rehandle{font-size:20px; color:var(--ink-3); cursor:grab; flex:0 0 auto; line-height:1; user-select:none; padding:0 2px; touch-action:none}
+.relabel{flex:1 1 auto; min-width:0}
+.rename{font-size:14.5px; font-weight:700; color:var(--ink-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.remuted{font-size:11.5px; color:var(--ink-3); margin-top:2px}
+.rearrows{display:flex; gap:6px; flex:0 0 auto}
+.rearrow{width:38px; height:38px; border-radius:9px; border:1px solid var(--border); background:var(--page); color:var(--ink-1); font-size:16px; cursor:pointer}
+.rearrow:disabled{opacity:.35; cursor:default}
 #sheetback{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;display:none}
 #sheetback.show{display:block}
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--surface-1);border-radius:18px 18px 0 0;
@@ -503,6 +519,34 @@ function sKey(s){ return (s.date||"9999-99-99")+"|"+String(s.cycle).padStart(3,"
 function sessionsSorted(){ return [...S.sessions].sort((a,b)=> sKey(a)<sKey(b)?-1:1); }
 function hasData(e){ return e && e.sets && e.sets.some(x=>x.w!=null||x.r!=null); }
 
+/* per-session display order. Tokens: "e<i>" = program exercise i, "x<i>" = moved-in extra i.
+   Absent order => program order (regular exercises, then extras) so old sessions render unchanged.
+   Always returns every current slot exactly once: stored order is filtered to valid+unique tokens,
+   then any missing slot (new extra, etc.) is appended in default order — never drops an exercise. */
+function sessionOrder(sess, wo){
+  const nEx = wo.exercises.length;
+  const nX = sess && sess.extra ? sess.extra.length : 0;
+  const def=[];
+  for(let i=0;i<nEx;i++) def.push("e"+i);
+  for(let i=0;i<nX;i++) def.push("x"+i);
+  if(!sess || !Array.isArray(sess.order)) return def;
+  const seen=new Set(), out=[];
+  for(const tok of sess.order){
+    if(seen.has(tok)) continue;
+    const i=+String(tok).slice(1);
+    const ok = Number.isInteger(i) && ((tok[0]==="e" && i<nEx) || (tok[0]==="x" && i<nX));
+    if(ok){ out.push(tok); seen.add(tok); }
+  }
+  for(const tok of def) if(!seen.has(tok)) out.push(tok);
+  return out;
+}
+/* persist a new token order onto the current session (creates an order-only session without
+   stamping a date, so a reorder-before-logging never pollutes history/heatmap). */
+function setSessionOrder(order){
+  const s=ensureSession(S.ui.cycle,S.ui.week,S.ui.day);
+  s.order=order.slice(); save();
+}
+
 /* every logged performance in a session for a given key: subs count under the SUB's name */
 function perfInSession(s, key){
   const wk=PROGRAM.find(w=>w.week===s.week); if(!wk) return null;
@@ -708,7 +752,7 @@ function renderWeekChips(){
     const t=document.createElement("span"); t.textContent=lbl;
     const m=document.createElement("span"); m.className="mini"; m.textContent=sub;
     b.appendChild(t); b.appendChild(m);
-    b.onclick=()=>{ S.ui.week=w.week; save(); renderWorkout(); };
+    b.onclick=()=>{ S.ui.week=w.week; reorderMode=false; save(); renderWorkout(); };
     wc.appendChild(b);
   });
   const sel=wc.querySelector(".sel"); if(sel) sel.scrollIntoView({inline:"center", block:"nearest"});
@@ -723,7 +767,7 @@ function renderDayChips(){
     const mark = info.all? "✓ ": (info.any? "◐ ": "");
     const t=document.createElement("span"); t.textContent=mark+DAY_SHORT[i];
     b.appendChild(t);
-    b.onclick=()=>{ S.ui.day=i; save(); renderWorkout(); };
+    b.onclick=()=>{ S.ui.day=i; reorderMode=false; save(); renderWorkout(); };
     dc.appendChild(b);
   });
 }
@@ -939,14 +983,18 @@ function openExMenu(ex, idx, en){
   });
 }
 
+let reorderMode=false;
 function renderWorkout(){
   renderHeader(); renderWeekChips(); renderDayChips();
   const wk=weekData(); const wo=wk.workouts[S.ui.day];
   const sess=getSession(false);
   const list=$("#exList"); list.innerHTML="";
+  const order=sessionOrder(sess,wo);
+  if(reorderMode && order.length<2) reorderMode=false;
+
   const info=workoutDoneInfo(S.ui.cycle,S.ui.week,S.ui.day);
   const banner=$("#wkComplete"); banner.innerHTML="";
-  if(info.all){
+  if(info.all && !reorderMode){
     const d=document.createElement("div"); d.className="wkdone";
     let vol=0,setsCt=0;
     if(sess){
@@ -959,56 +1007,144 @@ function renderWorkout(){
       +(info.skipped? " · "+info.skipped+" skipped":"");
     d.appendChild(sub); banner.appendChild(d);
   }
-  const woTitle=document.createElement("div");
-  woTitle.style.cssText="font-size:16px;font-weight:800;margin:6px 2px 0";
+
+  const bar=document.createElement("div"); bar.className="wotoolbar";
+  const woTitle=document.createElement("div"); woTitle.className="wotitle";
   woTitle.textContent=wo.name + (wk.tag? " — "+wk.tag.replace("- ",""):"");
-  list.appendChild(woTitle);
+  bar.appendChild(woTitle);
+  if(order.length>=2){
+    const rb=document.createElement("button"); rb.id="reorderBtn"; rb.className="reorderbtn"+(reorderMode?" active":"");
+    rb.textContent=reorderMode?"Done":"Reorder";
+    rb.onclick=()=>{ reorderMode=!reorderMode; renderWorkout(); };
+    bar.appendChild(rb);
+  }
+  list.appendChild(bar);
 
-  wo.exercises.forEach((ex,idx)=>{
-    const en=sess? sess.ex[idx]: null;
-    if(en&&en.skip){
-      compactCard(list,"✕",ex.name,"skipped today",()=>{ en.skip=false; save(); renderWorkout(); });
-      return;
-    }
-    if(en&&en.moved){
-      compactCard(list,"→",ex.name,"moved to "+DAY_SHORT[en.moved.day]+" · Wk "+en.moved.week,()=>{
-        const tgt=findSession(S.ui.cycle,en.moved.week,en.moved.day);
-        if(tgt&&tgt.extra){ const xi=tgt.extra.findIndex(x=>x.name===ex.name&&x.from&&x.from.week===S.ui.week&&x.from.day===S.ui.day);
-          if(xi>-1) tgt.extra.splice(xi,1); }
-        en.moved=null; save(); renderWorkout();
-      });
-      return;
-    }
-    buildExCard(list,{
-      name: en&&en.sub? en.sub: ex.name,
-      origName: en&&en.sub? ex.name: null,
-      presc: ex,
-      entry: en,
-      live: ()=>{ const s2=getSession(true); return exEntry(s2,idx,true); },
-      onMenu: ()=>openExMenu(ex,idx,en)
-    });
+  if(reorderMode){ renderReorder(list, wo, sess, order); return; }
+
+  order.forEach(tok=>{
+    const i=+tok.slice(1);
+    if(tok[0]==="e") renderRegularSlot(list, wo, sess, i);
+    else renderExtraSlot(list, sess, i);
   });
+}
 
-  /* moved-in exercises */
-  (sess&&sess.extra?sess.extra:[]).forEach((x,xi)=>{
-    if(x.skip){
-      compactCard(list,"✕",x.name,"skipped (moved from "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week+")",()=>{ x.skip=false; save(); renderWorkout(); });
-      return;
-    }
-    buildExCard(list,{
-      name:x.name, origName:null, presc:x.presc, entry:x,
-      live: ()=>{ if(!sess.date) sess.date=todayISO(); return x; },
-      tag: "moved from "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week,
-      onMenu: ()=>openSheet(sh=>{
-        const h=document.createElement("h3"); h.textContent=x.name; sh.appendChild(h);
-        sheetRow(sh,"↩","Send back to "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week,null,()=>{
-          const src=findSession(S.ui.cycle,x.from.week,x.from.day);
-          if(src){ Object.values(src.ex).forEach(e=>{ if(e.moved&&e.moved.week===S.ui.week&&e.moved.day===S.ui.day) e.moved=null; }); }
-          sess.extra.splice(xi,1); save(); renderWorkout();
-        });
-        sheetRow(sh,"✕","Skip",null,()=>{ x.skip=true; save(); renderWorkout(); }, true);
-      })
+/* one program exercise (regular slot idx) as a full card, or a compact card if skipped/moved */
+function renderRegularSlot(list, wo, sess, idx){
+  const ex=wo.exercises[idx];
+  const en=sess? sess.ex[idx]: null;
+  if(en&&en.skip){
+    compactCard(list,"✕",ex.name,"skipped today",()=>{ en.skip=false; save(); renderWorkout(); });
+    return;
+  }
+  if(en&&en.moved){
+    compactCard(list,"→",ex.name,"moved to "+DAY_SHORT[en.moved.day]+" · Wk "+en.moved.week,()=>{
+      const tgt=findSession(S.ui.cycle,en.moved.week,en.moved.day);
+      if(tgt&&tgt.extra){ const xi=tgt.extra.findIndex(x=>x.name===ex.name&&x.from&&x.from.week===S.ui.week&&x.from.day===S.ui.day);
+        if(xi>-1) tgt.extra.splice(xi,1); }
+      en.moved=null; save(); renderWorkout();
     });
+    return;
+  }
+  buildExCard(list,{
+    name: en&&en.sub? en.sub: ex.name,
+    origName: en&&en.sub? ex.name: null,
+    presc: ex,
+    entry: en,
+    live: ()=>{ const s2=getSession(true); return exEntry(s2,idx,true); },
+    onMenu: ()=>openExMenu(ex,idx,en)
+  });
+}
+
+/* one moved-in extra (slot xi) as a full card, or a compact card if skipped */
+function renderExtraSlot(list, sess, xi){
+  const x=sess.extra[xi];
+  if(x.skip){
+    compactCard(list,"✕",x.name,"skipped (moved from "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week+")",()=>{ x.skip=false; save(); renderWorkout(); });
+    return;
+  }
+  buildExCard(list,{
+    name:x.name, origName:null, presc:x.presc, entry:x,
+    live: ()=>{ if(!sess.date) sess.date=todayISO(); return x; },
+    tag: "moved from "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week,
+    onMenu: ()=>openSheet(sh=>{
+      const h=document.createElement("h3"); h.textContent=x.name; sh.appendChild(h);
+      sheetRow(sh,"↩","Send back to "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week,null,()=>{
+        const src=findSession(S.ui.cycle,x.from.week,x.from.day);
+        if(src){ Object.values(src.ex).forEach(e=>{ if(e.moved&&e.moved.week===S.ui.week&&e.moved.day===S.ui.day) e.moved=null; }); }
+        sess.extra.splice(xi,1); save(); renderWorkout();
+      });
+      sheetRow(sh,"✕","Skip",null,()=>{ x.skip=true; save(); renderWorkout(); }, true);
+    })
+  });
+}
+
+/* compact reorder rows: drag handle + name (+ moved-from tag for extras) + up/down arrows */
+function renderReorder(list, wo, sess, order){
+  const hint=document.createElement("div"); hint.className="reorderhint";
+  hint.textContent="Drag the handle or use ↑ ↓ to reorder. Tap Done when finished.";
+  list.appendChild(hint);
+  const wrap=document.createElement("div"); wrap.className="reorderwrap";
+  order.forEach((tok,pos)=>{
+    const row=document.createElement("div"); row.className="rerow"; row.dataset.tok=tok;
+    const handle=document.createElement("div"); handle.className="rehandle"; handle.textContent="≡"; handle.setAttribute("aria-label","Drag to reorder");
+    const label=document.createElement("div"); label.className="relabel";
+    const nm=document.createElement("div"); nm.className="rename";
+    let tag=null, muted=null, name;
+    if(tok[0]==="e"){ const idx=+tok.slice(1); const en=sess&&sess.ex[idx];
+      name = en&&en.sub? en.sub: wo.exercises[idx].name;
+      if(en&&en.skip) muted="skipped today";
+      else if(en&&en.moved) muted="moved to "+DAY_SHORT[en.moved.day]+" · Wk "+en.moved.week;
+    } else { const xi=+tok.slice(1); const x=sess.extra[xi];
+      name=x.name; tag="moved from "+DAY_SHORT[x.from.day]+" · Wk "+x.from.week;
+      if(x.skip) muted="skipped";
+    }
+    nm.textContent=name; label.appendChild(nm);
+    if(tag){ const t=document.createElement("div"); t.className="movedtag"; t.textContent=tag; label.appendChild(t); }
+    if(muted){ const m=document.createElement("div"); m.className="remuted"; m.textContent=muted; label.appendChild(m); }
+    const arrows=document.createElement("div"); arrows.className="rearrows";
+    const up=document.createElement("button"); up.className="rearrow"; up.textContent="↑"; up.setAttribute("aria-label","Move up"); up.disabled=pos===0;
+    up.onclick=()=>moveSlot(pos,pos-1);
+    const dn=document.createElement("button"); dn.className="rearrow"; dn.textContent="↓"; dn.setAttribute("aria-label","Move down"); dn.disabled=pos===order.length-1;
+    dn.onclick=()=>moveSlot(pos,pos+1);
+    arrows.appendChild(up); arrows.appendChild(dn);
+    row.appendChild(handle); row.appendChild(label); row.appendChild(arrows);
+    attachDrag(row, handle, wrap);
+    wrap.appendChild(row);
+  });
+  list.appendChild(wrap);
+}
+function moveSlot(from,to){
+  const wo=weekData().workouts[S.ui.day];
+  const order=sessionOrder(getSession(false),wo);
+  if(to<0||to>=order.length) return;
+  const [t]=order.splice(from,1); order.splice(to,0,t);
+  setSessionOrder(order); renderWorkout();
+}
+/* pointer-based drag (works on touch; HTML5 DnD does not on iOS). Reorders the DOM live,
+   then persists from the final DOM order so the token sequence matches what's shown. */
+function attachDrag(row, handle, wrap){
+  handle.addEventListener("pointerdown", e=>{
+    e.preventDefault();
+    row.classList.add("dragging");
+    const move=ev=>{
+      const y=ev.clientY;
+      const others=[...wrap.querySelectorAll(".rerow")].filter(r=>r!==row);
+      let ref=null;
+      for(const r of others){ const b=r.getBoundingClientRect(); if(y < b.top+b.height/2){ ref=r; break; } }
+      if(ref) wrap.insertBefore(row, ref); else wrap.appendChild(row);
+    };
+    const up=()=>{
+      window.removeEventListener("pointermove",move);
+      window.removeEventListener("pointerup",up);
+      window.removeEventListener("pointercancel",up);
+      row.classList.remove("dragging");
+      const order=[...wrap.querySelectorAll(".rerow")].map(r=>r.dataset.tok);
+      setSessionOrder(order); renderWorkout();
+    };
+    window.addEventListener("pointermove",move);
+    window.addEventListener("pointerup",up);
+    window.addEventListener("pointercancel",up);
   });
 }
 

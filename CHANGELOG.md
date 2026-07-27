@@ -2,6 +2,9 @@
 
 Versioning: MAJOR.MINOR.PATCH — major = data-format or program changes, minor = new features, patch = fixes/tweaks. The running version is shown at the bottom of the More tab and stamped into JSON backups.
 
+## v3.1.0 — 2026-07-27
+- New: reorder exercises within a workout. Tap **Reorder** at the top of the workout to switch to compact rows with a drag handle and up/down arrows; **Done** returns to the full cards. Order is saved per session (covers program exercises and moved-in extras) and defaults to program order — earlier sessions are untouched. Reordering never changes the program or other weeks.
+
 ## v3.0.1 — 2026-07-27
 - Fix: "Move to another day" no longer offers workouts that are already complete (this week's days and next week's same-day alike). If every other workout is complete, the sheet explains the options instead.
 
