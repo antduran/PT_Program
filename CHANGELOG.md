@@ -2,6 +2,9 @@
 
 Versioning: MAJOR.MINOR.PATCH — major = data-format or program changes, minor = new features, patch = fixes/tweaks. The running version is shown at the bottom of the More tab and stamped into JSON backups.
 
+## v3.0.1 — 2026-07-27
+- Fix: "Move to another day" no longer offers workouts that are already complete (this week's days and next week's same-day alike). If every other workout is complete, the sheet explains the options instead.
+
 ## v3.0.0 — 2026-07-26
 First versioned release. Adds on top of v2:
 - Plate calculator (tap underlined target load, or exercise ⋯ menu); configurable bar weight; closest-real-load hint for impossible weights

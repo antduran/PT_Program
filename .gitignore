@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# build artifact: stable-name convenience copy (index.html + versioned archive ARE committed)
+fullbody5x-tracker.html
+
+# smoke-test output
+shot-*.png
+
+# local / OS / editor
+.DS_Store
+.claude/settings.local.json

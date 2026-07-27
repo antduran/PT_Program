@@ -1,0 +1,37 @@
+name: smoke
+
+# main auto-deploys via GitHub Pages, so it must only receive tested merges:
+# gate every PR (and every push to main) on the Playwright smoke test.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run smoke test
+        run: node test-smoke.mjs
+
+      # Screenshots (shot-*.png) are gitignored; surface them as a build artifact
+      # so layout at 390px can be eyeballed in light + dark on every run.
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: shot-*.png
+          if-no-files-found: ignore
